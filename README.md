@@ -1,6 +1,6 @@
 # DeployX — Django Readit on AWS EKS
 
-> **DevOps-Project-27** — an end-to-end delivery platform (CI/CD + Infrastructure as Code + Kubernetes) for a **Django Reddit-style application** running securely on **Amazon EKS**.
+> An end-to-end delivery platform (CI/CD + Infrastructure as Code + Kubernetes) for a **Django Reddit-style application** running securely on **Amazon EKS**.
 
 <p align="center">
   <img alt="Terraform" src="https://img.shields.io/badge/Terraform-1.11+-7B42BC?logo=terraform&logoColor=white">
