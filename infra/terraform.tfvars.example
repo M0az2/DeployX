@@ -1,0 +1,21 @@
+project_name = "devops27"
+aws_region   = "us-east-1"
+aws_profile  = "default"
+
+cluster_name       = "devops27-eks"
+kubernetes_version = "1.36"
+
+node_instance_types = ["t3.medium"]
+node_desired_size   = 2
+node_min_size       = 1
+node_max_size       = 3
+
+jenkins_instance_type = "t3.medium"
+jenkins_volume_size   = 30
+
+# Replace with your own public IP in /32 form.
+admin_cidr = "203.0.113.10/32"
+
+# Extra public CIDRs allowed to reach Jenkins (8080) and SonarQube (9000).
+# Never use 0.0.0.0/0.
+additional_admin_cidrs = []

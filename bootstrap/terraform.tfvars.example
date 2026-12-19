@@ -1,0 +1,4 @@
+project_name      = "devops27"
+aws_region        = "us-east-1"
+aws_profile       = "default"
+state_bucket_name = "devops27-tfstate-610699583602"

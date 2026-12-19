@@ -1,0 +1,176 @@
+#!/bin/bash
+# Jenkins + SonarQube + DevSecOps tooling for DevOps-Project-27
+set -euxo pipefail
+export DEBIAN_FRONTEND=noninteractive
+
+# ---------------------------------------------------------------------------
+# 2 GB swap (Jenkins + SonarQube + Docker builds on a 4 GB instance)
+# ---------------------------------------------------------------------------
+if [ ! -f /swapfile ]; then
+  fallocate -l 2G /swapfile || dd if=/dev/zero of=/swapfile bs=1M count=2048
+  chmod 600 /swapfile
+  mkswap /swapfile
+  swapon /swapfile
+  echo '/swapfile none swap sw 0 0' >> /etc/fstab
+fi
+
+# ---------------------------------------------------------------------------
+# Base packages
+# ---------------------------------------------------------------------------
+apt-get update -y
+apt-get install -y \
+  ca-certificates curl gnupg lsb-release unzip git jq \
+  apt-transport-https software-properties-common \
+  openjdk-21-jdk
+
+# Jenkins 2.5xx requires Java 21+; make sure the default JVM is 21.
+JAVA21_HOME="/usr/lib/jvm/java-21-openjdk-amd64"
+if [ -x "$JAVA21_HOME/bin/java" ]; then
+  update-alternatives --set java "$JAVA21_HOME/bin/java" || true
+  echo "export JAVA_HOME=$JAVA21_HOME" >/etc/profile.d/java21.sh
+  chmod 0644 /etc/profile.d/java21.sh
+fi
+
+# Make the region available to every shell.
+cat >/etc/profile.d/aws-region.sh <<EOF
+export AWS_DEFAULT_REGION=${aws_region}
+export AWS_REGION=${aws_region}
+EOF
+chmod 0644 /etc/profile.d/aws-region.sh
+
+# ---------------------------------------------------------------------------
+# Jenkins
+# ---------------------------------------------------------------------------
+# Jenkins rotates its repository signing key; the 2023 key expired on
+# 2026-03-26, so prefer the current key and fall back for older mirrors.
+JENKINS_KEY_URL="https://pkg.jenkins.io/debian-stable/jenkins.io-2026.key"
+curl -fsSL "$JENKINS_KEY_URL" \
+  | tee /usr/share/keyrings/jenkins-keyring.asc >/dev/null
+echo "deb [signed-by=/usr/share/keyrings/jenkins-keyring.asc] https://pkg.jenkins.io/debian-stable binary/" \
+  | tee /etc/apt/sources.list.d/jenkins.list >/dev/null
+apt-get update -y
+apt-get install -y jenkins
+
+# ---------------------------------------------------------------------------
+# Docker
+# ---------------------------------------------------------------------------
+install -m 0755 -d /etc/apt/keyrings
+curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+chmod a+r /etc/apt/keyrings/docker.asc
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME") stable" \
+  | tee /etc/apt/sources.list.d/docker.list >/dev/null
+apt-get update -y
+apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+usermod -aG docker jenkins
+usermod -aG docker ubuntu
+systemctl enable --now docker
+
+# ---------------------------------------------------------------------------
+# AWS CLI v2
+# ---------------------------------------------------------------------------
+curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o /tmp/awscliv2.zip
+unzip -q -o /tmp/awscliv2.zip -d /tmp
+/tmp/aws/install --update || /tmp/aws/install
+
+# ---------------------------------------------------------------------------
+# kubectl (latest stable, compatible with the cluster's +/-1 minor window)
+# ---------------------------------------------------------------------------
+KUBECTL_VERSION="$(curl -fsSL https://dl.k8s.io/release/stable.txt)"
+curl -fsSL -o /usr/local/bin/kubectl \
+  "https://dl.k8s.io/release/$${KUBECTL_VERSION}/bin/linux/amd64/kubectl"
+chmod +x /usr/local/bin/kubectl
+
+# ---------------------------------------------------------------------------
+# Terraform
+# ---------------------------------------------------------------------------
+curl -fsSL https://apt.releases.hashicorp.com/gpg \
+  | gpg --dearmor -o /usr/share/keyrings/hashicorp-archive-keyring.gpg
+echo "deb [signed-by=/usr/share/keyrings/hashicorp-archive-keyring.gpg] https://apt.releases.hashicorp.com $(lsb_release -cs) main" \
+  > /etc/apt/sources.list.d/hashicorp.list
+apt-get update -y
+apt-get install -y terraform
+
+# ---------------------------------------------------------------------------
+# Trivy
+# ---------------------------------------------------------------------------
+curl -fsSL https://aquasecurity.github.io/trivy-repo/deb/public.key \
+  | gpg --dearmor -o /usr/share/keyrings/trivy.gpg
+echo "deb [signed-by=/usr/share/keyrings/trivy.gpg] https://aquasecurity.github.io/trivy-repo/deb generic main" \
+  > /etc/apt/sources.list.d/trivy.list
+apt-get update -y
+apt-get install -y trivy || true
+
+# ---------------------------------------------------------------------------
+# Node.js 22 LTS
+# ---------------------------------------------------------------------------
+curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
+apt-get install -y nodejs
+
+# ---------------------------------------------------------------------------
+# ArgoCD CLI
+# ---------------------------------------------------------------------------
+(
+  ARGOCD_VERSION="$(curl -fsSL https://api.github.com/repos/argoproj/argo-cd/releases/latest | jq -r '.tag_name')"
+  if [ -n "$ARGOCD_VERSION" ] && [ "$ARGOCD_VERSION" != "null" ]; then
+    curl -fsSL -o /usr/local/bin/argocd \
+      "https://github.com/argoproj/argo-cd/releases/download/$${ARGOCD_VERSION}/argocd-linux-amd64"
+    chmod +x /usr/local/bin/argocd
+  fi
+) || true
+
+# ---------------------------------------------------------------------------
+# SonarQube (community edition) in Docker
+# ---------------------------------------------------------------------------
+if ! docker ps -a --format '{{.Names}}' | grep -q '^sonar$'; then
+  docker run -d --name sonar --restart unless-stopped -p 9000:9000 sonarqube:lts-community \
+    || echo "WARNING: SonarQube container failed to start; check Docker Hub access."
+fi
+
+# ---------------------------------------------------------------------------
+# Helper to point kubectl at the cluster (run it after the cluster is ready)
+# ---------------------------------------------------------------------------
+cat >/usr/local/bin/kubeconfig-${project_name}.sh <<'EOF'
+#!/bin/bash
+# Point kubectl at the cluster; retries while the cluster is still being created.
+set -uo pipefail
+export HOME="$${HOME:-/root}"
+for attempt in $(seq 1 20); do
+  if aws eks update-kubeconfig --name ${cluster_name} --region ${aws_region} >/dev/null 2>&1; then
+    if kubectl get nodes; then
+      exit 0
+    fi
+  fi
+  sleep 30
+done
+echo "kubeconfig setup failed after retries" >&2
+exit 1
+EOF
+chmod +x /usr/local/bin/kubeconfig-${project_name}.sh
+
+# Keep kubectl working after every reboot, not just the first boot.
+cat >/etc/systemd/system/kubeconfig-${project_name}.service <<EOF
+[Unit]
+Description=Configure kubectl for the ${cluster_name} EKS cluster
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/kubeconfig-${project_name}.sh
+RemainAfterExit=yes
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target
+EOF
+systemctl daemon-reload
+systemctl enable kubeconfig-${project_name}.service
+
+systemctl enable jenkins
+systemctl restart jenkins
+
+# Best effort at first boot; the systemd unit retries on later boots.
+systemctl start kubeconfig-${project_name}.service || true
+
+echo "DevOps-Project-27 bootstrap finished at $(date)" >/var/log/${project_name}-bootstrap.done

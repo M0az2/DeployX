@@ -1,0 +1,20 @@
+# -----------------------------------------------------------------------------
+# Jenkins Kubernetes agent: IRSA binding
+#
+# The RBAC (Role + RoleBinding) lives with the application manifests in
+# k8s/rbac.yaml so there is a single source of truth. Apply both:
+#
+#   terraform -chdir=infra apply          # creates the IAM role
+#   kubectl apply -f infra/manifests/jenkins-agent-irsa-rbac.yaml
+#   kubectl apply -k k8s/                 # namespace + RBAC + app manifests
+#
+# Replace the role ARN below with:
+#   terraform -chdir=infra output -raw jenkins_agent_role_arn
+# -----------------------------------------------------------------------------
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: jenkins
+  namespace: jenkins
+  annotations:
+    eks.amazonaws.com/role-arn: "arn:aws:iam::610699583602:role/devops27-jenkins-agent"

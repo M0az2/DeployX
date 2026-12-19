@@ -1,0 +1,62 @@
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.tfplan.*
+/infra/tfplan-*
+.terraform.tfstate.lock.info
+crash.log
+crash.*.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+
+# Local secrets / machine-specific values
+*.pem
+*.key
+terraform.tfvars
+!terraform.tfvars.example
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Python / application build artifacts
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+deployx-flask.tar
+readit.tar
+*.tar
+
+# Django local state / generated static files
+/app/db.sqlite3
+/app/db.sqlite3-*
+/app/staticfiles/
+.pytest_cache/
+.mypy_cache/
+
+# Local Kubernetes / environment files
+kubeconfig
+*.kubeconfig
+.env
+.env.*
+
+# Local review artifacts (bundles / patches / zips)
+/backups/handoff/
+
+# Local Terraform review artifacts
+/backups/plan-*.txt
+/backups/state-list.txt
+
+# Real Alertmanager Telegram config (contains the bot token)
+k8s/monitoring/alertmanager-telegram.yaml
+
+# Generated media / docs artifacts (reproduce from the checked-in sources)
+/demo/DeployX-Demo.mp4
+/docs/DeployX-Full-Guide.html
